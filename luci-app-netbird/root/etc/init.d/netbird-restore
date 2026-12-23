@@ -10,7 +10,7 @@
 START=95
 EXTRA_COMMANDS="restore save_copy"
 EXTRA_HELP="	restore		Reinstall the plugin if it is missing
-	save_copy	Store the latest release as restore copy (when none exists)"
+	save_copy	Store the latest release as restore copy (when newer)"
 
 PKG=luci-app-netbird
 COPY_DIR=/etc/netbird/plugin
@@ -42,7 +42,19 @@ is_our_package() {
 		awk -F': ' '$1 == "Package" {print $2; exit}')" = "$PKG" ]
 }
 
+pkg_version() {
+	tar -xzOf "$1" ./control.tar.gz 2>/dev/null | tar -xzO ./control 2>/dev/null |
+		awk -F': ' '$1 == "Version" {print $2; exit}'
+}
+
+# newer <a> <b>: true when package version a is newer than b
+newer() {
+	opkg compare-versions "$1" '>>' "$2" 2>/dev/null && return 0
+	[ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V 2>/dev/null | tail -n1)" = "$1" ]
+}
+
 # Downloads the newest release of the update repo, checksum-verified, to $1.
+# With $2 (a version), nothing is downloaded unless the release is newer.
 download_latest() {
 	r="$(repo)" || return 1
 	work="/tmp/$TAG.$$"
@@ -51,6 +63,11 @@ download_latest() {
 	if ! fetch "$base/SHA256SUMS" "$work/sums"; then rm -rf "$work"; return 1; fi
 	line="$(grep -E "^[0-9a-f]{64}[ *]+${PKG}_[A-Za-z0-9.~+-]+_all\.ipk\$" "$work/sums" | head -n1)"
 	sum="${line%% *}"; file="$(echo "$line" | awk '{f=$2; sub(/^\*/, "", f); print f}')"
+	if [ -n "$2" ] && [ -n "$file" ]; then
+		# file name: luci-app-netbird_<version>_all.ipk ("~" is written as "-")
+		rel="$(echo "${file#"${PKG}"_}" | sed -e 's/_all\.ipk$//' -e 's/-\([a-z]\)/~\1/')"
+		newer "$rel" "$2" || { rm -rf "$work"; return 1; }
+	fi
 	if [ -z "$file" ] || ! fetch "$base/$file" "$work/pkg.ipk"; then rm -rf "$work"; return 1; fi
 	if [ "$(sha256sum "$work/pkg.ipk" | awk '{print $1}')" != "$sum" ] || ! is_our_package "$work/pkg.ipk"; then
 		log "downloaded package failed verification, not using it"
@@ -88,11 +105,14 @@ restore() {
 	return 1
 }
 
-# Called after a manual install: keep a restore copy when none exists yet.
+# Called after every install: keep a restore copy, and replace it when the
+# update repository has a newer release (an update done outside the panel,
+# e.g. with opkg over SSH, leaves no package file to copy).
 save_copy() {
-	[ -s "$COPY" ] && return 0
+	have=""
+	[ -s "$COPY" ] && is_our_package "$COPY" && have="$(pkg_version "$COPY")"
 	tmp="/tmp/$TAG.copy"
-	download_latest "$tmp" || return 0
+	download_latest "$tmp" "$have" || return 0
 	mkdir -p "$COPY_DIR" && mv -f "$tmp" "$COPY"
 }
 
