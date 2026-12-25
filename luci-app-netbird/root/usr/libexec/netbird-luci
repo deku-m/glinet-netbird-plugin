@@ -177,7 +177,8 @@ do_install() {
 
 	was_running=0; daemon_running && was_running=1
 	[ $was_running = 1 ] && { echo "Stopping NetBird..."; /etc/init.d/netbird stop || true; }
-	mv -f "$work/netbird" "$BIN"
+	# checked explicitly: set -e is off when this runs from the nightly autoupdate
+	mv -f "$work/netbird" "$BIN" || { echo "Could not replace $BIN"; exit 1; }
 	invalidate_checks
 	echo "Installed $("$BIN" version) to $BIN"
 	[ -c /dev/net/tun ] || echo "WARNING: /dev/net/tun missing, NetBird cannot create its interface (kmod-tun needed)"
@@ -405,7 +406,9 @@ do_client_autoupdate() {
 	echo install > "$JOB_NAME"
 	: > "$JOB_LOG"
 	echo $$ > "$JOB_PID"
-	if (do_install "$latest") >>"$JOB_LOG" 2>&1; then
+	# a separate process: inside an "if" condition the shell ignores set -e,
+	# so do_install would carry on past a failed step and still print DONE
+	if "$0" _run install "$latest" </dev/null >>"$JOB_LOG" 2>&1; then
 		logger -t netbird "autoupdate: NetBird updated to $latest"
 	else
 		logger -t netbird "autoupdate: update failed, see the plugin task log"

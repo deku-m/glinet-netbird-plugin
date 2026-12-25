@@ -180,8 +180,16 @@ function M.set_config(args)
     for _, v in pairs(clean) do
         if v:find("['%c]") then return { ok = false, error = "Invalid character in settings" } end
     end
-    if next(clean) ~= nil and not uci_set_all(clean) then
-        return { ok = false, error = "Could not save settings" }
+    if next(clean) ~= nil then
+        -- io.popen():close() does not report the exit status in LuaJIT, so
+        -- read the values back to see whether "uci batch" really saved them
+        uci_set_all(clean)
+        local saved = uci_all()
+        for k, v in pairs(clean) do
+            if (saved[k] or "") ~= v then
+                return { ok = false, error = "Could not save settings (is /etc/config/netbird missing?)" }
+            end
+        end
     end
     if args.firewall_zone ~= nil or args.lan_to_netbird ~= nil or args.netbird_to_lan ~= nil or args.masquerade ~= nil then
         helper("firewall")
